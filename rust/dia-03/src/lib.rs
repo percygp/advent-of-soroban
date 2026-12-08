@@ -1,14 +1,8 @@
-// Firma arreglada: recibimos un préstamo de solo lectura (&[String]) en vez de
-// tomar el Vec por valor. Así la función solo "mira" las palabras, no se
-// convierte en su dueña, y quien llamó sigue pudiendo usar `palabras` después.
 pub fn total_letras(palabras: &[String]) -> usize {
     palabras.iter().map(|p| p.len()).sum()
 }
 
 pub fn gritar(texto: &mut String) {
-    // to_uppercase() crea un String nuevo temporal, pero lo escribimos de
-    // vuelta en el mismo `texto` que nos prestaron (&mut), sin que la función
-    // devuelva ni posea nada: el String original sigue siendo del caller.
     *texto = texto.to_uppercase();
     texto.push('!');
 }
@@ -56,13 +50,11 @@ mod tests {
         {
             let corta = String::from("hi");
             resultado = mas_larga(&externo, &corta);
-            // Aquí sí es válido: `resultado` se usa mientras `corta` sigue viva.
             assert_eq!(resultado, "larga de verdad");
         }
-        // Si quisiéramos usar `resultado` AQUÍ (después de que `corta` se liberó)
-        // y mas_larga hubiera elegido a `corta`, el compilador rechazaría el
-        // código con un error de "borrowed value does not live long enough".
-        // Ejemplo (no compila si lo descomentas con una entrada más corta que gane):
+        // Si `mas_larga` hubiera elegido a `corta` y quisiéramos usar `resultado`
+        // aquí, después de que `corta` se liberó, el compilador rechazaría el
+        // código con "borrowed value does not live long enough":
         // let resultado2;
         // {
         //     let corta2 = String::from("x");
