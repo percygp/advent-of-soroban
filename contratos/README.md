@@ -34,24 +34,43 @@ pub trait Contract {
         env: soroban_sdk::Env,
         nombre: soroban_sdk::String,
     ) -> soroban_sdk::Vec<soroban_sdk::String>;
+    fn version(env: soroban_sdk::Env) -> soroban_sdk::Symbol;
+    fn contar_letras(env: soroban_sdk::Env, texto: soroban_sdk::String) -> u32;
+    fn previsualizar(
+        env: soroban_sdk::Env,
+        autor: soroban_sdk::Address,
+        mensaje: soroban_sdk::String,
+    ) -> Firma;
+    fn es_mensaje_valido(env: soroban_sdk::Env, texto: soroban_sdk::String) -> bool;
+}
+#[soroban_sdk::contracttype(export = false)]
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Firma {
+    pub autor: soroban_sdk::Address,
+    pub mensaje: soroban_sdk::String,
 }
 ```
 
-- Una sola función exportada: `hola`.
-- Recibe `nombre: soroban_sdk::String` — el `String` propio del SDK, no el `std::String` de la Semana 1 (el contrato es `no_std`).
-- Devuelve `soroban_sdk::Vec<soroban_sdk::String>` — igual, el `Vec` del SDK.
-- El primer parámetro (`env: Env`) no aparece como argumento real de cara a la red: el cliente lo inyecta automáticamente, quien invoca el contrato solo pasa `nombre`.
+- Cinco funciones exportadas: `hola`, `version`, `contar_letras`, `previsualizar`, `es_mensaje_valido`.
+- `nombre`/`texto`/`mensaje: soroban_sdk::String` — el `String` propio del SDK, no el `std::String` de la Semana 1 (el contrato es `no_std`).
+- `version` devuelve `soroban_sdk::Symbol`, el tipo de "etiqueta corta y barata" (hasta 32 caracteres) que usamos con `symbol_short!("v1")`.
+- `previsualizar` devuelve `Firma`, nuestro propio tipo marcado con `#[contracttype]` — la interfaz lo documenta aparte, con sus propios campos (`autor: Address`, `mensaje: String`).
+- Dato curioso: aunque escribí `version()` y `contar_letras(texto)` **sin** el parámetro `env` en el código Rust (porque mi lógica no lo necesita), la interfaz compilada **sí** muestra `env: soroban_sdk::Env` como primer argumento en las cinco funciones. Esto es el SDK documentando que toda invocación necesita un `Env` para cruzar hacia el host — es parte del protocolo de llamada, no de la lógica que yo escribí; el cliente/CLI lo inyecta solo.
 
 ### Tamaño del `.wasm`
 
 ```
-Wasm File: target\wasm32v1-none\release\libro.wasm (658 bytes)
-Wasm Hash: 6ca50143fd892ba0eb51ef105cf4e63a5a0c3a82468986ee557a87339020988d
-Exported Functions: 1 found
+Wasm File: target\wasm32v1-none\release\libro.wasm (1289 bytes)
+Wasm Hash: 994d494629689fe16ad6ae7f3c049ef4aa3719ec74682c2229ad1020b3bf5799
+Exported Functions: 5 found
+  • contar_letras
+  • es_mensaje_valido
   • hola
+  • previsualizar
+  • version
 ```
 
-658 bytes para un contrato con una sola función de saludo — chico porque `no_std` no arrastra runtime, y los tests (`test.rs`) no entran al binario gracias a `#[cfg(test)]` (ver Semana 1, día 1).
+Subió de 658 a 1289 bytes al pasar de 1 a 5 funciones — casi el doble, coherente con que cada función pública agrega su propio código y su entrada en la tabla de exports del Wasm. Sigue siendo chico porque `no_std` no arrastra runtime, y los tests (`test.rs`) no entran al binario gracias a `#[cfg(test)]` (ver Semana 1, día 1).
 
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
