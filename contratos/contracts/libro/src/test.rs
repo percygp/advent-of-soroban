@@ -59,3 +59,72 @@ fn previsualiza_una_firma_completa() {
 
     assert_eq!(firma, Firma { autor, mensaje });
 }
+
+#[test]
+fn firma_lee_y_cuenta_firmas() {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+
+    let autor = Address::generate(&env);
+    let m1 = String::from_str(&env, "Primera firma");
+    let m2 = String::from_str(&env, "Segunda firma");
+
+    let id1 = client.firmar(&autor, &m1);
+    let id2 = client.firmar(&autor, &m2);
+
+    assert_eq!(id1, 0);
+    assert_eq!(id2, 1);
+    assert_eq!(client.total(), 2);
+    assert_eq!(
+        client.leer(&id1),
+        Some(Firma {
+            autor: autor.clone(),
+            mensaje: m1
+        })
+    );
+    assert_eq!(
+        client.leer(&id2),
+        Some(Firma {
+            autor: autor.clone(),
+            mensaje: m2
+        })
+    );
+}
+
+#[test]
+fn leer_un_id_inexistente_devuelve_none() {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+
+    assert_eq!(client.leer(&99), None);
+}
+
+#[test]
+#[should_panic(expected = "mensaje invalido")]
+fn firmar_rechaza_mensajes_invalidos() {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+    let autor = Address::generate(&env);
+
+    client.firmar(&autor, &String::from_str(&env, ""));
+}
+
+#[test]
+fn ultimas_devuelve_las_mas_recientes_en_orden() {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+    let autor = Address::generate(&env);
+
+    for texto in ["m0", "m1", "m2", "m3", "m4"] {
+        client.firmar(&autor, &String::from_str(&env, texto));
+    }
+
+    let ultimas = client.ultimas(&2);
+    assert_eq!(ultimas.len(), 2);
+    assert_eq!(ultimas.get(0).unwrap().mensaje, String::from_str(&env, "m4"));
+    assert_eq!(ultimas.get(1).unwrap().mensaje, String::from_str(&env, "m3"));
+}

@@ -42,6 +42,14 @@ pub trait Contract {
         mensaje: soroban_sdk::String,
     ) -> Firma;
     fn es_mensaje_valido(env: soroban_sdk::Env, texto: soroban_sdk::String) -> bool;
+    fn firmar(
+        env: soroban_sdk::Env,
+        autor: soroban_sdk::Address,
+        mensaje: soroban_sdk::String,
+    ) -> u32;
+    fn leer(env: soroban_sdk::Env, id: u32) -> Option<Firma>;
+    fn total(env: soroban_sdk::Env) -> u32;
+    fn ultimas(env: soroban_sdk::Env, n: u32) -> soroban_sdk::Vec<Firma>;
 }
 #[soroban_sdk::contracttype(export = false)]
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -51,26 +59,46 @@ pub struct Firma {
 }
 ```
 
-- Cinco funciones exportadas: `hola`, `version`, `contar_letras`, `previsualizar`, `es_mensaje_valido`.
+- Nueve funciones exportadas: `hola`, `version`, `contar_letras`, `previsualizar`, `es_mensaje_valido`, `firmar`, `leer`, `total`, `ultimas`.
 - `nombre`/`texto`/`mensaje: soroban_sdk::String` — el `String` propio del SDK, no el `std::String` de la Semana 1 (el contrato es `no_std`).
 - `version` devuelve `soroban_sdk::Symbol`, el tipo de "etiqueta corta y barata" (hasta 32 caracteres) que usamos con `symbol_short!("v1")`.
-- `previsualizar` devuelve `Firma`, nuestro propio tipo marcado con `#[contracttype]` — la interfaz lo documenta aparte, con sus propios campos (`autor: Address`, `mensaje: String`).
-- Dato curioso: aunque escribí `version()` y `contar_letras(texto)` **sin** el parámetro `env` en el código Rust (porque mi lógica no lo necesita), la interfaz compilada **sí** muestra `env: soroban_sdk::Env` como primer argumento en las cinco funciones. Esto es el SDK documentando que toda invocación necesita un `Env` para cruzar hacia el host — es parte del protocolo de llamada, no de la lógica que yo escribí; el cliente/CLI lo inyecta solo.
+- `previsualizar`/`leer`/`ultimas` usan `Firma`, nuestro propio tipo marcado con `#[contracttype]` — la interfaz lo documenta aparte, con sus propios campos (`autor: Address`, `mensaje: String`).
+- `leer` devuelve `Option<Firma>` — `None` si el id no existe, el mismo patrón `Option` de la Semana 1 (día 5), ahora cruzando la frontera de la red.
+- Dato curioso: aunque escribí `version()` y `contar_letras(texto)` **sin** el parámetro `env` en el código Rust (porque mi lógica no lo necesita), la interfaz compilada **sí** muestra `env: soroban_sdk::Env` como primer argumento en todas las funciones. Esto es el SDK documentando que toda invocación necesita un `Env` para cruzar hacia el host — es parte del protocolo de llamada, no de la lógica que yo escribí; el cliente/CLI lo inyecta solo.
 
 ### Tamaño del `.wasm`
 
 ```
-Wasm File: target\wasm32v1-none\release\libro.wasm (1289 bytes)
-Wasm Hash: 994d494629689fe16ad6ae7f3c049ef4aa3719ec74682c2229ad1020b3bf5799
-Exported Functions: 5 found
+Wasm File: target\wasm32v1-none\release\libro.wasm (3265 bytes)
+Wasm Hash: 811213d0962edad36e0c9688c01e3ffcc12e4efc153fa87f7ab06fc782a80863
+Exported Functions: 9 found
   • contar_letras
   • es_mensaje_valido
+  • firmar
   • hola
+  • leer
   • previsualizar
+  • total
+  • ultimas
   • version
 ```
 
-Subió de 658 a 1289 bytes al pasar de 1 a 5 funciones — casi el doble, coherente con que cada función pública agrega su propio código y su entrada en la tabla de exports del Wasm. Sigue siendo chico porque `no_std` no arrastra runtime, y los tests (`test.rs`) no entran al binario gracias a `#[cfg(test)]` (ver Semana 1, día 1).
+Subió de 1289 a 3265 bytes al agregar las 4 funciones que tocan almacenamiento (`firmar`, `leer`, `total`, `ultimas`) — leer/escribir en `env.storage()` y recorrer un `Vec` trae más código que las funciones puramente aritméticas de antes. Sigue siendo chico porque `no_std` no arrastra runtime, y los tests (`test.rs`) no entran al binario gracias a `#[cfg(test)]` (ver Semana 1, día 1).
+
+## Almacenamiento y renta (TTL) — día 10
+
+`firmar` guarda cada `Firma` en `env.storage().persistent()` bajo la clave `DataKey::Firma(id)`, y el contador `DataKey::Total` en `env.storage().instance()`. Después de cada escritura, extiendo el TTL de ambos con:
+
+```rust
+const DIA_EN_LEDGERS: u32 = 17_280;       // ~1 día, a 5s por ledger
+const TTL_UMBRAL: u32 = DIA_EN_LEDGERS;          // extender si falta menos de 1 día
+const TTL_EXTENDER_A: u32 = 30 * DIA_EN_LEDGERS; // al extender, llevarlo a 30 días
+```
+
+- **`extend_ttl(umbral, extender_a)`**: si el TTL restante de la entrada es menor que `umbral`, la red lo empuja hasta `extender_a` ledgers desde ahora; si todavía le queda más que el umbral, no hace nada (evita pagar por extender algo que ya tiene margen de sobra).
+- Elegí 1 día de umbral y 30 días de extensión: cada firma se mantiene activa sin que nadie tenga que tocarla por casi un mes después de la última vez que se escribió o leyó cerca de vencer.
+- **Costo**: cada `extend_ttl` es una operación con costo en la transacción (cómputo + el "alquiler" del espacio por el tiempo extendido) — más días de extensión, más caro por escritura, pero menos frecuencia de necesitar restaurar. Es un trade-off explícito entre pagar seguido poco vs. pagar menos seguido más.
+- **Qué pasa si una firma se archiva** (nadie extendió su TTL antes de que llegue a 0): la entrada sale del estado activo del ledger. `leer(id)` para esa firma ya no la encuentra con un simple `.get()` — hace falta una operación explícita de **restauración** (`stellar contract restore` o su equivalente en el cliente) antes de poder volver a leerla o escribirla; mientras tanto, para la red es como si no existiera, aunque sus bytes archivados siguen recuperables.
 
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
