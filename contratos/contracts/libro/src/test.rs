@@ -128,3 +128,67 @@ fn ultimas_devuelve_las_mas_recientes_en_orden() {
     assert_eq!(ultimas.get(0).unwrap().mensaje, String::from_str(&env, "m4"));
     assert_eq!(ultimas.get(1).unwrap().mensaje, String::from_str(&env, "m3"));
 }
+
+fn setup() -> (Env, LibroClient<'static>) {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+    (env, client)
+}
+
+#[test]
+fn total_despues_de_tres_firmas() {
+    let (env, client) = setup();
+    let ana = Address::generate(&env);
+
+    client.firmar(&ana, &String::from_str(&env, "uno"));
+    client.firmar(&ana, &String::from_str(&env, "dos"));
+    client.firmar(&ana, &String::from_str(&env, "tres"));
+
+    assert_eq!(client.total(), 3);
+}
+
+#[test]
+fn guarda_firmas_de_autores_distintos_correctamente() {
+    let (env, client) = setup();
+    let ana = Address::generate(&env);
+    let beto = Address::generate(&env);
+
+    let id_ana = client.firmar(&ana, &String::from_str(&env, "Firma de Ana"));
+    let id_beto = client.firmar(&beto, &String::from_str(&env, "Firma de Beto"));
+
+    assert_eq!(client.leer(&id_ana).unwrap().autor, ana);
+    assert_eq!(client.leer(&id_beto).unwrap().autor, beto);
+}
+
+#[test]
+fn mide_el_costo_de_firmar_y_ultimas() {
+    let (env, client) = setup();
+    let autor = Address::generate(&env);
+    let mut budget = env.cost_estimate().budget();
+
+    // Costo de UNA sola firma, con el libro vacio.
+    client.firmar(&autor, &String::from_str(&env, "firma de prueba"));
+    budget.print();
+    budget.reset_tracker();
+
+    // Deja 49 firmas mas guardadas (total 50), sin medir su costo individual.
+    for _ in 0..49u32 {
+        client.firmar(&autor, &String::from_str(&env, "firma de prueba"));
+    }
+    budget.reset_tracker();
+
+    // Costo de UNA firma, ahora con 50 firmas previas ya guardadas.
+    client.firmar(&autor, &String::from_str(&env, "firma de prueba"));
+    budget.print();
+    budget.reset_tracker();
+
+    // Costo de ultimas(10) con 51 firmas guardadas.
+    client.ultimas(&10);
+    budget.print();
+    budget.reset_tracker();
+
+    // Costo de ultimas(50) con 51 firmas guardadas.
+    client.ultimas(&50);
+    budget.print();
+}

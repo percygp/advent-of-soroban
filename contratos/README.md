@@ -100,6 +100,21 @@ const TTL_EXTENDER_A: u32 = 30 * DIA_EN_LEDGERS; // al extender, llevarlo a 30 d
 - **Costo**: cada `extend_ttl` es una operación con costo en la transacción (cómputo + el "alquiler" del espacio por el tiempo extendido) — más días de extensión, más caro por escritura, pero menos frecuencia de necesitar restaurar. Es un trade-off explícito entre pagar seguido poco vs. pagar menos seguido más.
 - **Qué pasa si una firma se archiva** (nadie extendió su TTL antes de que llegue a 0): la entrada sale del estado activo del ledger. `leer(id)` para esa firma ya no la encuentra con un simple `.get()` — hace falta una operación explícita de **restauración** (`stellar contract restore` o su equivalente en el cliente) antes de poder volver a leerla o escribirla; mientras tanto, para la red es como si no existiera, aunque sus bytes archivados siguen recuperables.
 
+## Costo medido (`env.cost_estimate().budget()`) — día 11
+
+Medí el presupuesto de CPU/memoria de forma aislada (`budget.reset_tracker()` antes de cada operación, para que cada número sea el costo de esa sola llamada, no un acumulado):
+
+| Operación | CPU (insns) | Memoria (bytes) |
+|---|---|---|
+| `firmar` con el libro vacío (0 firmas previas) | 63,838 | 27,174 |
+| `firmar` con 50 firmas previas ya guardadas | 114,577 | 44,874 |
+| `ultimas(10)` con 51 firmas guardadas | 321,389 | 149,456 |
+| `ultimas(50)` con 51 firmas guardadas | 1,707,274 | 729,796 |
+
+**¿Crece el costo de `firmar` con la cantidad de firmas?** Sí, pero no mucho: subió de ~64k a ~115k instrucciones (~1.8×) al pasar de 0 a 50 firmas previas. `firmar` siempre escribe en **una sola** clave nueva (`DataKey::Firma(id)`, un id que nunca se repite) más el contador `Total`, así que no debería depender del tamaño del libro — la diferencia probablemente viene de que, a partir de la segunda firma, `.get(&DataKey::Total)` ya encuentra un valor existente que hay que deserializar, mientras que en la primera llamada esa clave no existía todavía.
+
+**¿Y el de `ultimas`?** Ahí sí, y mucho más claro: `ultimas(10)` costó 321k instrucciones y `ultimas(50)` costó 1.71M — casi exactamente 5× más al pedir 5× más elementos (10 → 50). Tiene sentido: `ultimas(n)` hace `n` lecturas individuales de `persistent()`, una por cada id, así que su costo escala linealmente con `n`. Esto es justo el tipo de patrón que hay que vigilar en un contrato real: una función que parece "barata" en la firma puede volverse cara si se le permite pedir un `n` sin límite — valdría la pena ponerle un tope máximo a `ultimas` en una versión de producción.
+
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
 - **`#![no_std]`**: un contrato corre dentro de una VM Wasm determinista embebida en cada nodo validador, sin sistema operativo ni heap del tamaño que asume la librería estándar de Rust. `no_std` quita esa dependencia; por eso usamos los tipos propios de `soroban_sdk` (su `String`, `Vec`, etc.) en vez de `std::`.
