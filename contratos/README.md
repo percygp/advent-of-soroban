@@ -115,6 +115,31 @@ Medí el presupuesto de CPU/memoria de forma aislada (`budget.reset_tracker()` a
 
 **¿Y el de `ultimas`?** Ahí sí, y mucho más claro: `ultimas(10)` costó 321k instrucciones y `ultimas(50)` costó 1.71M — casi exactamente 5× más al pedir 5× más elementos (10 → 50). Tiene sentido: `ultimas(n)` hace `n` lecturas individuales de `persistent()`, una por cada id, así que su costo escala linealmente con `n`. Esto es justo el tipo de patrón que hay que vigilar en un contrato real: una función que parece "barata" en la firma puede volverse cara si se le permite pedir un `n` sin límite — valdría la pena ponerle un tope máximo a `ultimas` en una versión de producción.
 
+## Eventos — día 12
+
+Cada `firmar` exitoso emite un evento `FirmaNueva`:
+
+```rust
+#[contractevent]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FirmaNueva {
+    #[topic]
+    pub autor: Address,
+    pub id: u32,
+    pub longitud_mensaje: u32,
+}
+```
+
+- **`autor` es `#[topic]`**: es el campo por el que una dApp filtraría. Para responder "todas las firmas de Ana", el RPC (`getEvents`) se consulta pasando `autor = Ana` como tema — no hace falta descargar todos los eventos del contrato y filtrar en el cliente, el filtrado lo hace el RPC del lado del servidor.
+- **`id` y `longitud_mensaje` son contenido, no temas**: sirven para que quien escucha el evento sepa *qué pasó* (qué id se asignó, cuán largo fue el mensaje) sin tener que volver a invocar `leer(id)` — pero no se puede filtrar por ellos directamente desde el RPC.
+
+**¿Por qué `longitud_mensaje` y no el mensaje completo?** Cada byte que va dentro de un evento se paga, igual que el storage — la diferencia es que el evento es efímero (el RPC solo lo guarda ~7 días, no vive en el ledger). Dos diseños posibles:
+
+- **Solo la longitud** (lo que hice): el evento es barato y constante en tamaño sin importar qué tan largo sea el mensaje (el campo es un `u32`, siempre 4 bytes). Quien necesite el mensaje real llama `leer(id)`, pagando ese costo solo si realmente lo necesita.
+- **El mensaje completo dentro del evento**: más caro por evento (escala con el tamaño del mensaje, hasta 140 bytes), pero un indexador puede armar el historial completo **solo escuchando eventos**, sin tener que invocar `leer` por cada firma — útil si se espera que casi todo el mundo necesite ver el mensaje, y el costo extra por evento es aceptable frente a evitar N llamadas de lectura separadas.
+
+Elegí la versión liviana porque, igual que con `ultimas(n)` en la medición de costo de arriba, prefiero que el costo por escritura se mantenga predecible y no dependa del contenido que decida mandar quien firma.
+
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
 - **`#![no_std]`**: un contrato corre dentro de una VM Wasm determinista embebida en cada nodo validador, sin sistema operativo ni heap del tamaño que asume la librería estándar de Rust. `no_std` quita esa dependencia; por eso usamos los tipos propios de `soroban_sdk` (su `String`, `Vec`, etc.) en vez de `std::`.

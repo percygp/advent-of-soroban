@@ -1,6 +1,7 @@
 #![no_std]
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, vec, Address, Env, String, Symbol, Vec,
+    contract, contractevent, contractimpl, contracttype, symbol_short, vec, Address, Env, String,
+    Symbol, Vec,
 };
 
 #[contract]
@@ -18,6 +19,15 @@ pub struct Firma {
 pub enum DataKey {
     Total,
     Firma(u32),
+}
+
+#[contractevent]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FirmaNueva {
+    #[topic]
+    pub autor: Address,
+    pub id: u32,
+    pub longitud_mensaje: u32,
 }
 
 const DIA_EN_LEDGERS: u32 = 17_280;
@@ -53,10 +63,15 @@ impl Libro {
         }
 
         let id: u32 = env.storage().instance().get(&DataKey::Total).unwrap_or(0);
+        let longitud_mensaje = mensaje.len();
 
-        env.storage()
-            .persistent()
-            .set(&DataKey::Firma(id), &Firma { autor, mensaje });
+        env.storage().persistent().set(
+            &DataKey::Firma(id),
+            &Firma {
+                autor: autor.clone(),
+                mensaje,
+            },
+        );
         env.storage()
             .persistent()
             .extend_ttl(&DataKey::Firma(id), TTL_UMBRAL, TTL_EXTENDER_A);
@@ -65,6 +80,13 @@ impl Libro {
         env.storage()
             .instance()
             .extend_ttl(TTL_UMBRAL, TTL_EXTENDER_A);
+
+        FirmaNueva {
+            autor,
+            id,
+            longitud_mensaje,
+        }
+        .publish(&env);
 
         id
     }

@@ -1,8 +1,8 @@
 #![cfg(test)]
 
 use super::*;
-use soroban_sdk::testutils::Address as _;
-use soroban_sdk::{symbol_short, vec, Address, Env, String};
+use soroban_sdk::testutils::{Address as _, Events as _};
+use soroban_sdk::{symbol_short, vec, Address, Env, Event, String};
 
 #[test]
 fn test() {
@@ -191,4 +191,37 @@ fn mide_el_costo_de_firmar_y_ultimas() {
     // Costo de ultimas(50) con 51 firmas guardadas.
     client.ultimas(&50);
     budget.print();
+}
+
+#[test]
+fn emite_evento_al_firmar() {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+    let autor = Address::generate(&env);
+
+    client.firmar(&autor, &String::from_str(&env, "hola"));
+
+    assert_eq!(env.events().all().events().len(), 1);
+}
+
+#[test]
+fn el_evento_lleva_autor_id_y_longitud_del_mensaje() {
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+    let autor = Address::generate(&env);
+
+    let evento_esperado = FirmaNueva {
+        autor: autor.clone(),
+        id: 0,
+        longitud_mensaje: 4,
+    };
+
+    client.firmar(&autor, &String::from_str(&env, "hola"));
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&id),
+        [evento_esperado.to_xdr(&env, &id)]
+    );
 }
