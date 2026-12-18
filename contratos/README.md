@@ -140,6 +140,18 @@ pub struct FirmaNueva {
 
 Elegí la versión liviana porque, igual que con `ultimas(n)` en la medición de costo de arriba, prefiero que el costo por escritura se mantenga predecible y no dependa del contenido que decida mandar quien firma.
 
+## Despliegue en testnet — día 14
+
+Contrato `libro` desplegado en Stellar testnet:
+
+- **ID del contrato**: `CCY46VX7TXZA4ASCSKFJS3KTJ5UZ467IDSAA4UCQAPIUFSZJ5LOIX3UX`
+- **Stellar Lab**: https://lab.stellar.org/r/testnet/contract/CCY46VX7TXZA4ASCSKFJS3KTJ5UZ467IDSAA4UCQAPIUFSZJ5LOIX3UX
+- **Transacción de despliegue**: https://stellar.expert/explorer/testnet/tx/eb341b312c7cdeba3493fa8c2d0e916b70b75738422a335370cc24d2f53745e2
+- **Transacción de firma** (`firmar`, autor `yo`, mensaje "Hola desde testnet", asignó `id: 0`): https://stellar.expert/explorer/testnet/tx/8e8591b7f6f5e3977236dcda5fbc0e57994c8326071d01dec58af4f51f203e45 — el propio CLI mostró el evento `FirmaNueva` emitido al confirmar la transacción.
+- **Lectura** (`leer --id 0`, simulada con `--send=no`, sin gastar nada): devolvió `{"autor":"G...","mensaje":"Hola desde testnet"}`.
+
+La identidad `yo` se creó con `stellar keys generate yo --network testnet --fund` — la clave secreta vive en la config del CLI (`~/.config/stellar/identity/`), nunca en este repo.
+
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
 - **`#![no_std]`**: un contrato corre dentro de una VM Wasm determinista embebida en cada nodo validador, sin sistema operativo ni heap del tamaño que asume la librería estándar de Rust. `no_std` quita esa dependencia; por eso usamos los tipos propios de `soroban_sdk` (su `String`, `Vec`, etc.) en vez de `std::`.
