@@ -7,7 +7,12 @@ This repository uses the recommended structure for a Soroban project:
 ```text
 .
 ├── contracts
-│   └── libro
+│   ├── libro
+│   │   ├── src
+│   │   │   ├── lib.rs
+│   │   │   └── test.rs
+│   │   └── Cargo.toml
+│   └── chanchita
 │       ├── src
 │       │   ├── lib.rs
 │       │   └── test.rs
@@ -16,7 +21,7 @@ This repository uses the recommended structure for a Soroban project:
 └── README.md
 ```
 
-- New Soroban contracts can be put in `contracts`, each in their own directory. Ya hay un contrato `libro` para empezar.
+- New Soroban contracts can be put in `contracts`, each in their own directory. Ya hay un contrato `libro`, y desde el día 15 también `chanchita`.
 - Contracts should have their own `Cargo.toml` files that rely on the top-level `Cargo.toml` workspace for their dependencies.
 - Frontend libraries can be added to the top-level directory as well.
 
@@ -151,6 +156,31 @@ Contrato `libro` desplegado en Stellar testnet:
 - **Lectura** (`leer --id 0`, simulada con `--send=no`, sin gastar nada): devolvió `{"autor":"G...","mensaje":"Hola desde testnet"}`.
 
 La identidad `yo` se creó con `stellar keys generate yo --network testnet --fund` — la clave secreta vive en la config del CLI (`~/.config/stellar/identity/`), nunca en este repo.
+
+## Autorización de usuarios — día 15
+
+### Contrato `chanchita`
+
+Una colecta entre amigos: un **admin** la crea (vía `__constructor(env, admin, meta)`, que corre una sola vez al desplegar) y los **miembros** aportan montos.
+
+- `aportar(miembro, monto)` llama `miembro.require_auth()` **antes** de sumar nada: la transacción solo sigue si esa dirección específica la firmó. Nadie puede aportar "a nombre de" otra persona.
+- `cerrar()` llama `admin.require_auth()`: solo el admin puede cerrarla.
+- Los tests verifican esto en dos niveles: con `env.mock_all_auths()` + `env.auths()` se comprueba que fue **específicamente** esa dirección la que autorizó (no solo que "alguien" lo hizo); y sin `mock_all_auths()`, un test de `#[should_panic]` demuestra que aportar a nombre de otro, sin su autorización, **falla**.
+
+### El ataque evitado en `libro` (`firmar`)
+
+Antes del día 15, `firmar(autor, mensaje)` no verificaba nada sobre `autor` — cualquiera podía invocar la función pasando la dirección de **otra persona** como autor, y el contrato guardaba esa firma como si esa persona realmente la hubiera hecho. Es un ataque de **suplantación**: alguien atribuyéndose (o atribuyendo a un tercero) una firma que nunca autorizó.
+
+La corrección fue una sola línea, al principio de `firmar`:
+
+```rust
+pub fn firmar(env: Env, autor: Address, mensaje: String) -> u32 {
+    autor.require_auth();
+    // ...
+}
+```
+
+Ahora la transacción revierte si quien la envía no es, o no está autorizado por, la dirección `autor` que se quiere registrar. El test `nadie_puede_firmar_a_nombre_de_otro_sin_su_autorizacion` (sin `mock_all_auths()`) prueba exactamente esto: firmar sin ninguna autorización real hace panic.
 
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 

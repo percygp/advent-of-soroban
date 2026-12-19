@@ -58,6 +58,8 @@ impl Libro {
     }
 
     pub fn firmar(env: Env, autor: Address, mensaje: String) -> u32 {
+        autor.require_auth();
+
         if !Self::es_mensaje_valido(mensaje.clone()) {
             panic!("mensaje invalido: debe tener entre 1 y 140 caracteres");
         }

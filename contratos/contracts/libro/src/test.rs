@@ -63,6 +63,7 @@ fn previsualiza_una_firma_completa() {
 #[test]
 fn firma_lee_y_cuenta_firmas() {
     let env = Env::default();
+    env.mock_all_auths();
     let id = env.register(Libro, ());
     let client = LibroClient::new(&env, &id);
 
@@ -105,6 +106,7 @@ fn leer_un_id_inexistente_devuelve_none() {
 #[should_panic(expected = "mensaje invalido")]
 fn firmar_rechaza_mensajes_invalidos() {
     let env = Env::default();
+    env.mock_all_auths();
     let id = env.register(Libro, ());
     let client = LibroClient::new(&env, &id);
     let autor = Address::generate(&env);
@@ -115,6 +117,7 @@ fn firmar_rechaza_mensajes_invalidos() {
 #[test]
 fn ultimas_devuelve_las_mas_recientes_en_orden() {
     let env = Env::default();
+    env.mock_all_auths();
     let id = env.register(Libro, ());
     let client = LibroClient::new(&env, &id);
     let autor = Address::generate(&env);
@@ -131,6 +134,7 @@ fn ultimas_devuelve_las_mas_recientes_en_orden() {
 
 fn setup() -> (Env, LibroClient<'static>) {
     let env = Env::default();
+    env.mock_all_auths();
     let id = env.register(Libro, ());
     let client = LibroClient::new(&env, &id);
     (env, client)
@@ -194,8 +198,22 @@ fn mide_el_costo_de_firmar_y_ultimas() {
 }
 
 #[test]
+#[should_panic]
+fn nadie_puede_firmar_a_nombre_de_otro_sin_su_autorizacion() {
+    // Sin mock_all_auths(): nadie autorizo nada, asi que require_auth()
+    // dentro de firmar() tiene que hacer panic.
+    let env = Env::default();
+    let id = env.register(Libro, ());
+    let client = LibroClient::new(&env, &id);
+    let autor = Address::generate(&env);
+
+    client.firmar(&autor, &String::from_str(&env, "firma falsa"));
+}
+
+#[test]
 fn emite_evento_al_firmar() {
     let env = Env::default();
+    env.mock_all_auths();
     let id = env.register(Libro, ());
     let client = LibroClient::new(&env, &id);
     let autor = Address::generate(&env);
@@ -208,6 +226,7 @@ fn emite_evento_al_firmar() {
 #[test]
 fn el_evento_lleva_autor_id_y_longitud_del_mensaje() {
     let env = Env::default();
+    env.mock_all_auths();
     let id = env.register(Libro, ());
     let client = LibroClient::new(&env, &id);
     let autor = Address::generate(&env);
