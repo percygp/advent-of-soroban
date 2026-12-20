@@ -75,3 +75,48 @@ fn aportar_a_nombre_de_otro_sin_su_autorizacion_falla() {
 
     client.aportar(&miembro, &100);
 }
+
+#[test]
+fn rechaza_montos_invalidos() {
+    let (env, client, _admin) = setup();
+    let ana = Address::generate(&env);
+
+    assert_eq!(client.try_aportar(&ana, &0), Err(Ok(Error::MontoInvalido)));
+    assert_eq!(
+        client.try_aportar(&ana, &-50),
+        Err(Ok(Error::MontoInvalido))
+    );
+}
+
+#[test]
+fn rechaza_aportes_a_una_chanchita_cerrada() {
+    let (env, client, _admin) = setup();
+    let ana = Address::generate(&env);
+
+    client.cerrar();
+
+    assert_eq!(client.try_aportar(&ana, &100), Err(Ok(Error::Cerrada)));
+}
+
+#[test]
+fn rechaza_cerrar_una_chanchita_ya_cerrada() {
+    let (_env, client, _admin) = setup();
+
+    client.cerrar();
+
+    assert_eq!(client.try_cerrar(), Err(Ok(Error::YaCerrada)));
+}
+
+#[test]
+fn cerrar_sin_admin_inicializado_falla_con_error_tipado() {
+    let (env, client, _admin) = setup();
+
+    // Simula un libro de contabilidad corrupto/incompleto: nunca deberia
+    // pasar con __constructor, pero cerrar() igual debe fallar con un
+    // error tipado en vez de panic!/unwrap() si la clave Admin no esta.
+    env.as_contract(&client.address, || {
+        env.storage().instance().remove(&DataKey::Admin);
+    });
+
+    assert_eq!(client.try_cerrar(), Err(Ok(Error::NoInicializada)));
+}

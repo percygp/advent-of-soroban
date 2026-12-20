@@ -182,6 +182,33 @@ pub fn firmar(env: Env, autor: Address, mensaje: String) -> u32 {
 
 Ahora la transacción revierte si quien la envía no es, o no está autorizado por, la dirección `autor` que se quiere registrar. El test `nadie_puede_firmar_a_nombre_de_otro_sin_su_autorizacion` (sin `mock_all_auths()`) prueba exactamente esto: firmar sin ninguna autorización real hace panic.
 
+## Manejo de errores tipados — día 16
+
+`chanchita` dejó de usar `panic!`/`unwrap()` en sus funciones públicas: `aportar` y `cerrar` devuelven `Result<T, Error>`, con un enum `#[contracterror]`:
+
+```rust
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    MontoInvalido = 1,
+    Cerrada = 2,
+    NoInicializada = 3,
+    YaCerrada = 4,
+}
+```
+
+Desplegué la nueva versión en testnet (ID `CC44TJINB3NA5VTQ3D3DP77QQ64M3MRCN34JOQVIVDAMQVUAHKIOLOEE`, [transacción de despliegue](https://stellar.expert/explorer/testnet/tx/b6005cea6cf8dac810fa87f4e427044a458b8e9f5e06c20467d2c64281804e27)) y provoqué cada error real desde el CLI:
+
+| Código | Error | Cuándo pasa | Mensaje amigable para la dApp (semana 4) |
+|---|---|---|---|
+| `#1` | `MontoInvalido` | `aportar` con `monto <= 0`. Probado en vivo: `stellar contract invoke ... -- aportar --miembro yo --monto 0` → `HostError: Error(Contract, #1)`. | "Ese monto no es válido — tiene que ser mayor que cero." |
+| `#2` | `Cerrada` | `aportar` después de que la chanchita ya se cerró. Probado en vivo tras llamar `cerrar`: mismo `aportar` → `Error(Contract, #2)`. | "Esta chanchita ya se cerró, no se puede aportar más." |
+| `#3` | `NoInicializada` | La clave `Admin` no está en storage — un estado que `__constructor` siempre evita en un despliegue normal (por eso **no** es reproducible desde el CLI); lo probé solo en un test que borra la clave a propósito. | (defensivo — no debería verse nunca en producción; si aparece, es un bug de otra capa) |
+| `#4` | `YaCerrada` | Llamar `cerrar` dos veces. Probado en vivo: segundo `cerrar` → `Error(Contract, #4)`. | "Esta chanchita ya estaba cerrada." |
+
+**Por qué `NoInicializada` queda, aunque no se pueda provocar desde el CLI**: `cerrar()` necesita leer `DataKey::Admin` antes de pedir `require_auth()`. La alternativa era `env.storage().instance().get(&DataKey::Admin).unwrap()` — un `unwrap()` que *nunca debería* fallar con `__constructor`, pero que si algo saliera mal (una migración futura, un bug en otra función que borre esa clave) haría panic genérico en vez de devolver un error con significado. Cambiarlo a `.ok_or(Error::NoInicializada)?` cuesta una línea y convierte un panic ciego en información útil — por eso el test lo prueba borrando la clave manualmente (`env.storage().instance().remove(&DataKey::Admin)`), ya que no hay forma de llegar ahí por el flujo normal del contrato.
+
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
 - **`#![no_std]`**: un contrato corre dentro de una VM Wasm determinista embebida en cada nodo validador, sin sistema operativo ni heap del tamaño que asume la librería estándar de Rust. `no_std` quita esa dependencia; por eso usamos los tipos propios de `soroban_sdk` (su `String`, `Vec`, etc.) en vez de `std::`.

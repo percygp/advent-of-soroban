@@ -83,6 +83,18 @@
                       "key": {
                         "vec": [
                           {
+                            "symbol": "Cerrada"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "bool": true
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
                             "symbol": "Meta"
                           }
                         ]
