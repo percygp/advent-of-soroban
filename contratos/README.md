@@ -12,7 +12,12 @@ This repository uses the recommended structure for a Soroban project:
 │   │   │   ├── lib.rs
 │   │   │   └── test.rs
 │   │   └── Cargo.toml
-│   └── chanchita
+│   ├── chanchita
+│   │   ├── src
+│   │   │   ├── lib.rs
+│   │   │   └── test.rs
+│   │   └── Cargo.toml
+│   └── ficha
 │       ├── src
 │       │   ├── lib.rs
 │       │   └── test.rs
@@ -21,7 +26,7 @@ This repository uses the recommended structure for a Soroban project:
 └── README.md
 ```
 
-- New Soroban contracts can be put in `contracts`, each in their own directory. Ya hay un contrato `libro`, y desde el día 15 también `chanchita`.
+- New Soroban contracts can be put in `contracts`, each in their own directory. Ya hay `libro`, `chanchita` (desde el día 15) y `ficha` (desde el día 17).
 - Contracts should have their own `Cargo.toml` files that rely on the top-level `Cargo.toml` workspace for their dependencies.
 - Frontend libraries can be added to the top-level directory as well.
 
@@ -208,6 +213,39 @@ Desplegué la nueva versión en testnet (ID `CC44TJINB3NA5VTQ3D3DP77QQ64M3MRCN34
 | `#4` | `YaCerrada` | Llamar `cerrar` dos veces. Probado en vivo: segundo `cerrar` → `Error(Contract, #4)`. | "Esta chanchita ya estaba cerrada." |
 
 **Por qué `NoInicializada` queda, aunque no se pueda provocar desde el CLI**: `cerrar()` necesita leer `DataKey::Admin` antes de pedir `require_auth()`. La alternativa era `env.storage().instance().get(&DataKey::Admin).unwrap()` — un `unwrap()` que *nunca debería* fallar con `__constructor`, pero que si algo saliera mal (una migración futura, un bug en otra función que borre esa clave) haría panic genérico en vez de devolver un error con significado. Cambiarlo a `.ok_or(Error::NoInicializada)?` cuesta una línea y convierte un panic ciego en información útil — por eso el test lo prueba borrando la clave manualmente (`env.storage().instance().remove(&DataKey::Admin)`), ya que no hay forma de llegar ahí por el flujo normal del contrato.
+
+## Un token sencillo — día 17
+
+### Contrato `ficha`
+
+`mint(to, monto)` (solo el admin), `balance(id)`, `transfer(from, to, monto)` (`from.require_auth()`, monto positivo, saldo suficiente), más `decimals()` (7, igual que XLM), `name()` y `symbol()`. Cada `mint` y `transfer` emite su propio evento (día 12).
+
+- **Desbordes**: `checked_add`/`checked_sub` en vez de `+`/`-`, igual que en el día 2 — un saldo nunca debería "dar la vuelta" en silencio.
+- **Transferirse a uno mismo**: si `from == to`, restar y sumar `monto` a la *misma* clave de storage dos veces se pisaría a sí mismo (la segunda escritura sobrescribiría la primera con el valor equivocado). Por eso `transfer` detecta ese caso aparte: solo valida que el saldo alcance y no toca el storage — el saldo final queda igual al inicial, como se espera.
+
+### La brecha con `SEP-41` / `TokenInterface` (Legendaria)
+
+`soroban_sdk::token::TokenInterface` (la interfaz real que implementa el Stellar Asset Contract) pide:
+
+```rust
+fn allowance(env: Env, from: Address, spender: Address) -> i128;
+fn approve(env: Env, from: Address, spender: Address, amount: i128, expiration_ledger: u32);
+fn balance(env: Env, id: Address) -> i128;
+fn transfer(env: Env, from: Address, to: MuxedAddress, amount: i128);
+fn transfer_from(env: Env, spender: Address, from: Address, to: Address, amount: i128);
+fn burn(env: Env, from: Address, amount: i128);
+fn burn_from(env: Env, spender: Address, from: Address, amount: i128);
+fn decimals(env: Env) -> u32;
+fn name(env: Env) -> String;
+fn symbol(env: Env) -> String;
+```
+
+`ficha` implementa `balance`, `decimals`, `name`, `symbol` y una versión de `transfer` (que en la interfaz real recibe un `MuxedAddress` en `to`, no un `Address` simple — para soportar cuentas "muxed" de Stellar, que no implementé). Decidí **no** implementar lo que falta:
+
+- **`approve`/`allowance`/`transfer_from`**: el patrón de aprobaciones con expiración (`expiration_ledger`) necesita manejar correctamente qué pasa cuando una allowance vence, extenderle el TTL a esa entrada de storage, y descontarla exactamente una vez por cada `transfer_from` — son varias formas sutiles de dejar un hueco (permitir gastar una allowance vencida, o gastarla dos veces) si no se hace con mucho cuidado.
+- **`burn`/`burn_from`**: en sí son simples (`transfer` a una dirección "nula" conceptual, restando del total), pero solo tienen sentido completos junto con `approve`/`transfer_from` (quemar en nombre de alguien más).
+
+**Por qué en producción usaría el SAC en vez de esto**: el Stellar Asset Contract ya es el contrato SEP-41 auditado y usado por toda la red para XLM, USDC, y cualquier activo clásico de Stellar — con el `approve`/`allowance` ya probado contra los casos límite reales (expiración exacta, múltiples gastos parciales, interacción con otros contratos). Escribir mi propia versión de esa lógica para un token real sería reinventar, sin la misma superficie de pruebas, algo que la red ya me da gratis. `ficha` cumplió su propósito de hoy: entender qué hay *detrás* de `balance`/`transfer`/`mint`, no reemplazar al SAC.
 
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
