@@ -1,5 +1,5 @@
 #![no_std]
-use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, token, Address, Env};
 
 #[contract]
 pub struct Chanchita;
@@ -11,6 +11,7 @@ pub enum DataKey {
     Meta,
     Total,
     Cerrada,
+    Token,
     Aporte(Address),
 }
 
@@ -22,12 +23,14 @@ pub enum Error {
     Cerrada = 2,
     NoInicializada = 3,
     YaCerrada = 4,
+    MetaNoAlcanzada = 5,
 }
 
 #[contractimpl]
 impl Chanchita {
-    pub fn __constructor(env: Env, admin: Address, meta: i128) {
+    pub fn __constructor(env: Env, admin: Address, token: Address, meta: i128) {
         env.storage().instance().set(&DataKey::Admin, &admin);
+        env.storage().instance().set(&DataKey::Token, &token);
         env.storage().instance().set(&DataKey::Meta, &meta);
     }
 
@@ -46,6 +49,20 @@ impl Chanchita {
         if cerrada {
             return Err(Error::Cerrada);
         }
+
+        let token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(Error::NoInicializada)?;
+        // El miembro ya hizo require_auth() arriba: esa autorizacion cubre
+        // esta transferencia, que el contrato hace a su nombre dentro de
+        // la misma invocacion.
+        token::Client::new(&env, &token).transfer(
+            &miembro,
+            &env.current_contract_address(),
+            &monto,
+        );
 
         let aporte_previo: i128 = env
             .storage()
@@ -94,6 +111,36 @@ impl Chanchita {
 
         env.storage().instance().set(&DataKey::Cerrada, &true);
         Ok(())
+    }
+
+    pub fn retirar(env: Env, beneficiario: Address) -> Result<i128, Error> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(Error::NoInicializada)?;
+        admin.require_auth();
+
+        let meta: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::Meta)
+            .ok_or(Error::NoInicializada)?;
+        let total: i128 = env.storage().instance().get(&DataKey::Total).unwrap_or(0);
+        if total < meta {
+            return Err(Error::MetaNoAlcanzada);
+        }
+
+        let token: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Token)
+            .ok_or(Error::NoInicializada)?;
+        let token_client = token::Client::new(&env, &token);
+        let saldo = token_client.balance(&env.current_contract_address());
+        token_client.transfer(&env.current_contract_address(), &beneficiario, &saldo);
+
+        Ok(saldo)
     }
 }
 

@@ -247,6 +247,27 @@ fn symbol(env: Env) -> String;
 
 **Por qué en producción usaría el SAC en vez de esto**: el Stellar Asset Contract ya es el contrato SEP-41 auditado y usado por toda la red para XLM, USDC, y cualquier activo clásico de Stellar — con el `approve`/`allowance` ya probado contra los casos límite reales (expiración exacta, múltiples gastos parciales, interacción con otros contratos). Escribir mi propia versión de esa lógica para un token real sería reinventar, sin la misma superficie de pruebas, algo que la red ya me da gratis. `ficha` cumplió su propósito de hoy: entender qué hay *detrás* de `balance`/`transfer`/`mint`, no reemplazar al SAC.
 
+## Llamadas entre contratos — día 18
+
+`chanchita` dejó de llevar solo números: ahora mueve tokens SEP-41 de verdad.
+
+- **Constructor**: `__constructor(env, admin, token, meta)` — ahora guarda también la dirección del contrato del token con el que opera.
+- **`aportar`**: después de validar (monto positivo, no cerrada), llama `token::Client::new(&env, &token).transfer(&miembro, &env.current_contract_address(), &monto)`. El `miembro` ya hizo `require_auth()` al entrar a `aportar` — esa misma autorización cubre la transferencia que `chanchita` hace en su nombre, porque ocurre dentro de la misma invocación (la autorización es por árbol de llamadas, no por cada letra de código).
+- **`retirar(beneficiario)`** (Builder): solo el admin, solo si `total >= meta` (si no, `Error::MetaNoAlcanzada`), transfiere **todo** el saldo del contrato (consultado con `token_client.balance(&env.current_contract_address())`, no un número que llevemos nosotros aparte) al beneficiario.
+- En los tests, en vez de desplegar XLM real se usa `env.register_stellar_asset_contract_v2(admin)` — un Stellar Asset Contract de prueba — y `token::StellarAssetClient::mint` para dar saldo inicial a los miembros.
+
+### La prueba de que no depende del SAC (Legendaria)
+
+`chanchita` nunca importa nada específico del SAC — solo usa `soroban_sdk::token::Client`, la interfaz genérica SEP-41. Para demostrarlo, el test `funciona_igual_con_el_token_ficha_del_dia_17_que_con_un_sac` importa el **propio** `.wasm` de `ficha` (el contrato del día 17) con `contractimport!` y lo registra como el token de una `chanchita` nueva, sin tocar una sola línea de `chanchita`:
+
+```rust
+mod ficha_contrato {
+    soroban_sdk::contractimport!(file = "../../target/wasm32v1-none/release/ficha.wasm");
+}
+```
+
+El mismo flujo (`aportar` mueve saldo del miembro al contrato) funciona igual con `ficha` que con el SAC de prueba. **Nota de build**: este test necesita que `ficha.wasm` ya esté compilado (`stellar contract build` compila todo el workspace, incluido `ficha`, antes de que `cargo test -p chanchita` pueda compilar este test) — es una dependencia de orden de build, no de Cargo en sí.
+
 ## Por qué `no_std`, y qué hacen los ajustes del `Cargo.toml`
 
 - **`#![no_std]`**: un contrato corre dentro de una VM Wasm determinista embebida en cada nodo validador, sin sistema operativo ni heap del tamaño que asume la librería estándar de Rust. `no_std` quita esa dependencia; por eso usamos los tipos propios de `soroban_sdk` (su `String`, `Vec`, etc.) en vez de `std::`.
